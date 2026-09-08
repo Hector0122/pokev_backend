@@ -6,10 +6,6 @@ export const envValidationSchema = Joi.object({
     .default('development'),
   PORT: Joi.number().default(3000),
   DATABASE_URL: Joi.string().required(),
-  JWT_ACCESS_SECRET: Joi.string().min(16).required(),
-  JWT_ACCESS_EXPIRES_IN: Joi.string().default('15m'),
-  JWT_REFRESH_SECRET: Joi.string().min(16).required(),
-  JWT_REFRESH_EXPIRES_IN: Joi.string().default('30d'),
   CORS_ORIGIN: Joi.string().allow('').optional(),
   // Key compartida que pokev_frontend manda en el header `x-app-key` en
   // cada request (ver ApiKeyGuard) — no es login por persona, es lo único
