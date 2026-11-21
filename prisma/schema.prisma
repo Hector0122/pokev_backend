@@ -67,7 +67,11 @@ model Pokemon {
 // exclusivamente esta tabla — nunca una lista de cartas que no tienen.
 model Card {
   id             String   @id @default(uuid()) @db.Uuid
-  pokemonId      Int      @map("pokemon_id")
+  // Nulo en cartas de Entrenador/Energía — no tienen especie de Pokémon.
+  pokemonId      Int?     @map("pokemon_id")
+  name           String? // nombre impreso en la carta ("Investigación de Profesores")
+  category       String? // "Pokémon" | "Entrenador" | "Energía" (TCGdex)
+  tcgdexId       String?  @map("tcgdex_id") // p.ej. "sv01-189", para precios en vivo
   setName        String   @map("set_name") // expansión, p.ej. "Scarlet & Violet"
   cardNumber     String   @map("card_number")
   rarity         String?
@@ -90,7 +94,7 @@ model Card {
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  pokemon        Pokemon        @relation(fields: [pokemonId], references: [id])
+  pokemon        Pokemon?       @relation(fields: [pokemonId], references: [id])
   acquiredWith   Trainer?       @relation("AcquiredBy", fields: [acquiredWithId], references: [id])
   favoritedBy    CardFavorite[]
 

@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma, TrainerRole } from '../../generated/prisma/client';
 import { AchievementsService } from '../achievements/achievements.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -38,9 +42,17 @@ export class CardsService {
   }
 
   async create(dto: CreateCardDto) {
-    const wasPokemonAlreadyDiscovered = await this.prisma.pokemon.findFirst({
-      where: { id: dto.pokemon.id, cards: { some: {} } },
-    });
+    const pokemon = dto.pokemon;
+    if (!pokemon && !dto.name?.trim()) {
+      throw new BadRequestException(
+        'Una carta necesita un Pokémon o un nombre (Entrenador/Energía).',
+      );
+    }
+    const wasPokemonAlreadyDiscovered = pokemon
+      ? await this.prisma.pokemon.findFirst({
+          where: { id: pokemon.id, cards: { some: {} } },
+        })
+      : null;
     const isFirstCardEver = (await this.prisma.card.count()) === 0;
     const favoriteTrainers = dto.favoriteTrainerRoles?.length
       ? await this.prisma.trainer.findMany({
@@ -49,23 +61,28 @@ export class CardsService {
       : [];
 
     const card = await this.prisma.$transaction(async (tx) => {
-      await tx.pokemon.upsert({
-        where: { id: dto.pokemon.id },
-        create: {
-          id: dto.pokemon.id,
-          name: dto.pokemon.name,
-          primaryType: dto.pokemon.primaryType,
-          secondaryType: dto.pokemon.secondaryType,
-          spriteUrl: dto.pokemon.spriteUrl,
-        },
-        // No pisamos datos existentes del Pokémon con lo que venga en una
-        // carta nueva (p.ej. si V0.2 ya enriqueció el registro desde PokeAPI).
-        update: {},
-      });
+      if (pokemon) {
+        await tx.pokemon.upsert({
+          where: { id: pokemon.id },
+          create: {
+            id: pokemon.id,
+            name: pokemon.name,
+            primaryType: pokemon.primaryType,
+            secondaryType: pokemon.secondaryType,
+            spriteUrl: pokemon.spriteUrl,
+          },
+          // No pisamos datos existentes del Pokémon con lo que venga en una
+          // carta nueva (p.ej. si V0.2 ya enriqueció el registro desde PokeAPI).
+          update: {},
+        });
+      }
 
       return tx.card.create({
         data: {
-          pokemonId: dto.pokemon.id,
+          pokemonId: pokemon?.id,
+          name: dto.name,
+          category: dto.category,
+          tcgdexId: dto.tcgdexId,
           setName: dto.setName,
           cardNumber: dto.cardNumber,
           rarity: dto.rarity,
@@ -91,8 +108,8 @@ export class CardsService {
     });
 
     await this.achievementsService.evaluateAfterCardAdded({
-      isNewPokemon: !wasPokemonAlreadyDiscovered,
-      pokemonPrimaryType: dto.pokemon.primaryType,
+      isNewPokemon: !!pokemon && !wasPokemonAlreadyDiscovered,
+      pokemonPrimaryType: pokemon?.primaryType,
     });
 
     return card;
@@ -103,6 +120,9 @@ export class CardsService {
     const updated = await this.prisma.card.update({
       where: { id },
       data: {
+        name: dto.name,
+        category: dto.category,
+        tcgdexId: dto.tcgdexId,
         setName: dto.setName,
         cardNumber: dto.cardNumber,
         rarity: dto.rarity,

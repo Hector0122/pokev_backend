@@ -18,9 +18,24 @@ import { AttackDto } from './attack.dto';
 import { PokemonRefDto } from './pokemon-ref.dto';
 
 export class CreateCardDto {
+  // Opcional: las cartas de Entrenador/Energía no tienen Pokémon — en ese
+  // caso `name` es obligatorio (lo valida CardsService.create).
+  @IsOptional()
   @ValidateNested()
   @Type(() => PokemonRefDto)
-  pokemon: PokemonRefDto;
+  pokemon?: PokemonRefDto;
+
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  category?: string;
+
+  @IsOptional()
+  @IsString()
+  tcgdexId?: string;
 
   @IsString()
   setName: string;

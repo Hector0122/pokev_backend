@@ -43,7 +43,7 @@ export class AchievementsService {
   /** Se llama tras agregar una carta — evalúa Coleccionista y Explorador. */
   async evaluateAfterCardAdded(event: {
     isNewPokemon: boolean;
-    pokemonPrimaryType: string;
+    pokemonPrimaryType?: string;
   }) {
     const [totalCardsAgg, discoveredPokemonCount] = await Promise.all([
       this.prisma.card.aggregate({ _sum: { quantity: true } }),
@@ -60,7 +60,7 @@ export class AchievementsService {
       ).map((a) => this.unlockFamily(a.key)),
     ]);
 
-    if (event.isNewPokemon) {
+    if (event.isNewPokemon && event.pokemonPrimaryType) {
       const typeKey = firstTypeAchievementKey(event.pokemonPrimaryType);
       if (typeKey) {
         await this.unlockFamily(typeKey);

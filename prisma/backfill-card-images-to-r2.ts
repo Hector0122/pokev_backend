@@ -37,7 +37,12 @@ async function main() {
 
   const httpCards = await prisma.card.findMany({
     where: { imageUrl: { startsWith: 'http' } }, // salta null y data:image/... (ya locales)
-    select: { id: true, imageUrl: true, pokemon: { select: { name: true } } },
+    select: {
+      id: true,
+      imageUrl: true,
+      name: true,
+      pokemon: { select: { name: true } },
+    },
   });
 
   const toMigrate = httpCards.filter(
@@ -77,12 +82,12 @@ async function main() {
 
       migrated++;
       console.log(
-        `✓ ${card.pokemon.name} (${card.id}): ${card.imageUrl} → ${newUrl}`,
+        `✓ ${card.pokemon?.name ?? card.name} (${card.id}): ${card.imageUrl} → ${newUrl}`,
       );
     } catch (error) {
       failed++;
       console.error(
-        `✗ ${card.pokemon.name} (${card.id}): ${(error as Error).message} — se dejó la URL externa como estaba.`,
+        `✗ ${card.pokemon?.name ?? card.name} (${card.id}): ${(error as Error).message} — se dejó la URL externa como estaba.`,
       );
     }
   }
