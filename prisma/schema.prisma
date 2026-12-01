@@ -91,6 +91,13 @@ model Card {
   memory         String? // recuerdo asociado (§14)
   isFirstCard    Boolean  @default(false) @map("is_first_card") // 🎁 primera carta de la colección
 
+  // Precio de mercado de TCGdex: lo guarda el backend (CardPricesService) para
+  // que la app no pida un precio por carta al abrirse. No lo edita la familia
+  // (eso es estimatedValueUsd).
+  marketPrice         Float?    @map("market_price")
+  marketPriceCurrency String?   @map("market_price_currency") // "USD" (TCGplayer) | "EUR" (Cardmarket)
+  marketPriceAt       DateTime? @map("market_price_at") @db.Timestamptz(6) // última consulta, haya tenido precio o no
+
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 

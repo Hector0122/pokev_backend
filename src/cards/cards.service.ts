@@ -7,6 +7,7 @@ import { Prisma, TrainerRole } from '../../generated/prisma/client';
 import { AchievementsService } from '../achievements/achievements.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UploadsService } from '../uploads/uploads.service';
+import { CardPricesService } from './card-prices.service';
 import { CreateCardDto } from './dto/create-card.dto';
 import { UpdateCardDto } from './dto/update-card.dto';
 
@@ -16,10 +17,16 @@ export class CardsService {
     private readonly prisma: PrismaService,
     private readonly achievementsService: AchievementsService,
     private readonly uploadsService: UploadsService,
+    private readonly cardPrices: CardPricesService,
   ) {}
+
+  /** Tope para esperar el precio al guardar: si TCGdex tarda, la carta se guarda igual y el precio llega después. */
+  private static readonly PRICE_WAIT_MS = 4000;
 
   /** "Mi colección" (§5) — exclusivamente cartas que realmente poseen. */
   findAll() {
+    // En segundo plano: los precios de más de 12 h se actualizan para la próxima vez (no frena esta respuesta).
+    void this.cardPrices.refreshStale();
     return this.prisma.card.findMany({
       include: { pokemon: true, favoritedBy: { include: { trainer: true } } },
       orderBy: { createdAt: 'desc' },
@@ -112,11 +119,20 @@ export class CardsService {
       pokemonPrimaryType: pokemon?.primaryType,
     });
 
-    return card;
+    const price = await this.cardPrices.refreshCardWithin(
+      card,
+      CardsService.PRICE_WAIT_MS,
+    );
+    return price ? { ...card, ...price } : card;
   }
 
   async update(id: string, dto: UpdateCardDto) {
     const previous = await this.findOne(id);
+    // Si cambió qué carta es (expansión, número o id de TCGdex), el precio guardado ya no corresponde.
+    const lookupChanged =
+      (dto.tcgdexId !== undefined && dto.tcgdexId !== previous.tcgdexId) ||
+      (dto.setName !== undefined && dto.setName !== previous.setName) ||
+      (dto.cardNumber !== undefined && dto.cardNumber !== previous.cardNumber);
     const updated = await this.prisma.card.update({
       where: { id },
       data: {
@@ -138,6 +154,13 @@ export class CardsService {
         acquiredAt: dto.acquiredAt ? new Date(dto.acquiredAt) : undefined,
         acquiredWithId: dto.acquiredWithId,
         memory: dto.memory,
+        ...(lookupChanged
+          ? {
+              marketPrice: null,
+              marketPriceCurrency: null,
+              marketPriceAt: null,
+            }
+          : {}),
       },
       include: { pokemon: true, favoritedBy: { include: { trainer: true } } },
     });
@@ -149,7 +172,12 @@ export class CardsService {
       await this.uploadsService.deleteCardImageIfOwned(previous.imageUrl);
     }
 
-    return updated;
+    if (!lookupChanged) return updated;
+    const price = await this.cardPrices.refreshCardWithin(
+      updated,
+      CardsService.PRICE_WAIT_MS,
+    );
+    return price ? { ...updated, ...price } : updated;
   }
 
   async remove(id: string) {
