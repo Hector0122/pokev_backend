@@ -53,7 +53,28 @@ export class PokemonService {
    * completa sin necesitar que cada etapa esté "descubierta".
    */
   async enrich(id: number, dto: EnrichPokemonDto) {
+    // Primero los demás eslabones: `evolves_from_id` es FK, así que la
+    // pre-evolución tiene que existir antes de apuntarle (si no, 500 al
+    // enriquecer p. ej. Raichu sin Pikachu en la BD).
+    for (const step of dto.evolutionChain ?? []) {
+      if (step.id === id) continue; // se maneja abajo con datos completos
+      const existingStep = await this.prisma.pokemon.findUnique({
+        where: { id: step.id },
+      });
+      if (existingStep) continue; // no pisar un registro que ya existe
+      await this.prisma.pokemon.create({
+        data: {
+          id: step.id,
+          name: step.name,
+          primaryType: 'desconocido', // se completa cuando esa etapa se consulte directamente
+          spriteUrl: step.spriteUrl,
+          evolvesFromId: await this.idIfExists(step.evolvesFromId),
+        },
+      });
+    }
+
     const existing = await this.prisma.pokemon.findUnique({ where: { id } });
+    const evolvesFromId = await this.idIfExists(dto.evolvesFromId);
 
     if (!existing) {
       await this.prisma.pokemon.create({
@@ -67,7 +88,7 @@ export class PokemonService {
           weightHg: dto.weightHg,
           spriteUrl: dto.spriteUrl,
           description: dto.description,
-          evolvesFromId: dto.evolvesFromId,
+          evolvesFromId,
         },
       });
     } else {
@@ -80,33 +101,24 @@ export class PokemonService {
           weightHg: existing.weightHg ?? dto.weightHg,
           spriteUrl: existing.spriteUrl ?? dto.spriteUrl,
           description: existing.description ?? dto.description,
-          evolvesFromId: existing.evolvesFromId ?? dto.evolvesFromId,
+          evolvesFromId: existing.evolvesFromId ?? evolvesFromId,
         },
       });
-    }
-
-    if (dto.evolutionChain?.length) {
-      for (const step of dto.evolutionChain) {
-        if (step.id === id) continue; // ya se manejó arriba con datos completos
-        const existingStep = await this.prisma.pokemon.findUnique({
-          where: { id: step.id },
-        });
-        if (existingStep) continue; // no pisar un registro que ya existe
-        await this.prisma.pokemon.create({
-          data: {
-            id: step.id,
-            name: step.name,
-            primaryType: 'desconocido', // se completa cuando esa etapa se consulte directamente
-            spriteUrl: step.spriteUrl,
-            evolvesFromId: step.evolvesFromId,
-          },
-        });
-      }
     }
 
     return this.prisma.pokemon.findUniqueOrThrow({
       where: { id },
       include: { evolvesFrom: true, evolvesTo: true },
     });
+  }
+
+  /** El id solo si ese Pokémon ya está en la BD: una FK a uno que falta tumba todo el enrich. */
+  private async idIfExists(id?: number): Promise<number | undefined> {
+    if (id == null) return undefined;
+    const found = await this.prisma.pokemon.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+    return found ? id : undefined;
   }
 }
