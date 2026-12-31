@@ -29,7 +29,11 @@ function buildMockPrisma(initialRows: MockPokemonRow[] = []) {
     // Como `ON CONFLICT DO NOTHING`: si el id ya existe no lo toca.
     createMany: jest.fn(({ data }: { data: MockPokemonRow }) => {
       if (rows.has(data.id)) return Promise.resolve({ count: 0 });
-      rows.set(data.id, { ...data });
+      rows.set(data.id, {
+        ...data,
+        secondaryType: data.secondaryType ?? null,
+        evolvesFromId: data.evolvesFromId ?? null,
+      });
       return Promise.resolve({ count: 1 });
     }),
     updateMany: jest.fn(
@@ -156,13 +160,56 @@ describe('PokemonService.enrich', () => {
     };
 
     await service.enrich(26, raichu);
-    expect(rows.get(26)?.evolvesFromId).toBeUndefined();
+    expect(rows.get(26)?.evolvesFromId).toBeNull();
 
-    rows.set(26, { ...rows.get(26)!, evolvesFromId: null }); // la BD guarda null
     await service.enrich(26, {
       ...raichu,
       evolutionChain: [{ id: 25, name: 'pikachu' }],
     });
+    expect(rows.get(26)?.evolvesFromId).toBe(25);
+  });
+
+  it('cambia el tipo "desconocido" por el real, y después ya no lo toca', async () => {
+    const { pokemon, rows } = buildMockPrisma();
+    const service = new PokemonService({ pokemon } as unknown as PrismaService);
+    await service.enrich(5, {
+      name: 'charmeleon',
+      primaryType: 'Fuego',
+      evolutionChain: [{ id: 6, name: 'charizard', evolvesFromId: 5 }],
+    });
+    expect(rows.get(6)?.primaryType).toBe('desconocido');
+
+    const charizard = { name: 'charizard', secondaryType: 'Volador' };
+    await service.enrich(6, { ...charizard, primaryType: 'Fuego' });
+    await service.enrich(6, { ...charizard, primaryType: 'Agua' });
+
+    expect(rows.get(6)).toMatchObject({
+      primaryType: 'Fuego',
+      secondaryType: 'Volador',
+    });
+  });
+
+  it('enlaza toda la cadena aunque un eslabón venga antes que su pre-evolución, sin pisar enlaces', async () => {
+    const { pokemon, rows } = buildMockPrisma();
+    const service = new PokemonService({ pokemon } as unknown as PrismaService);
+    const enrichPikachu = (raichuFrom: number) =>
+      service.enrich(25, {
+        name: 'pikachu',
+        primaryType: 'Eléctrico',
+        evolvesFromId: 172,
+        evolutionChain: [
+          { id: 26, name: 'raichu', evolvesFromId: raichuFrom },
+          { id: 25, name: 'pikachu', evolvesFromId: 172 },
+          { id: 172, name: 'pichu', evolvesFromId: 999 }, // no existe: se ignora
+        ],
+      });
+
+    await enrichPikachu(25);
+    expect(rows.get(26)?.evolvesFromId).toBe(25);
+    expect(rows.get(25)?.evolvesFromId).toBe(172);
+    expect(rows.get(172)?.evolvesFromId).toBeNull();
+
+    await enrichPikachu(172); // un dato distinto no cambia el enlace guardado
     expect(rows.get(26)?.evolvesFromId).toBe(25);
   });
 });

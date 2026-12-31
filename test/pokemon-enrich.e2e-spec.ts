@@ -60,9 +60,15 @@ describe('Enriquecer Pokémon (integración)', () => {
   };
   const enrich = (id: number, body: Record<string, unknown>) =>
     send('PATCH', `/pokemon/${id}`, body);
-  const addCard = (id: number, name: string) =>
+  const addCard = (
+    id: number,
+    name: string,
+    type: { primaryType: string; secondaryType?: string } = {
+      primaryType: 'Eléctrico',
+    },
+  ) =>
     send('POST', '/cards', {
-      pokemon: { id, name, primaryType: 'Eléctrico' },
+      pokemon: { id, name, ...type },
       setName: 'Prueba',
       cardNumber: '1',
       tcgdexId: 'prueba-1',
@@ -199,6 +205,8 @@ describe('Enriquecer Pokémon (integración)', () => {
       });
       expect(middle).toMatchObject({
         name: 'medio',
+        // El otro PATCH pudo crearlo primero como "desconocido".
+        primaryType: 'Eléctrico',
         region: 'Kanto',
         description: 'etapa 1',
         evolvesFromId: BASE,
@@ -233,4 +241,72 @@ describe('Enriquecer Pokémon (integración)', () => {
     }
     expect(overwritten).toBe(0);
   }, 60_000);
+
+  const chain = [
+    { id: BASE, name: 'base' },
+    { id: MIDDLE, name: 'medio', evolvesFromId: BASE },
+    { id: FINAL, name: 'final', evolvesFromId: MIDDLE },
+  ];
+  const enrichMiddle = (evolutionChain: unknown[]) =>
+    enrich(MIDDLE, {
+      name: 'medio',
+      primaryType: 'Eléctrico',
+      evolvesFromId: BASE,
+      evolutionChain,
+    });
+  const find = (id: number) =>
+    prisma.pokemon.findUniqueOrThrow({ where: { id } });
+
+  it('un eslabón "desconocido" toma el tipo real al guardar su carta o al enriquecerlo, y ya no cambia', async () => {
+    await enrichMiddle(chain);
+    expect((await find(BASE)).primaryType).toBe('desconocido');
+    expect((await find(FINAL)).primaryType).toBe('desconocido');
+
+    // Por su carta (sin tipo todavía, como cuando la app está sin PokeAPI; luego con él).
+    await addCard(FINAL, 'final', { primaryType: 'desconocido' });
+    expect((await find(FINAL)).primaryType).toBe('desconocido');
+    const saved = await addCard(FINAL, 'final', {
+      primaryType: 'Fuego',
+      secondaryType: 'Volador',
+    });
+    expect(saved.status).toBe(201);
+    // Por su propio enrich.
+    await enrich(BASE, { name: 'base', primaryType: 'Agua' });
+    // Otro tipo después no pisa el real, por ninguno de los dos caminos.
+    for (const id of [BASE, FINAL]) {
+      await addCard(id, 'x', { primaryType: 'Roca', secondaryType: 'Hada' });
+      await enrich(id, { name: 'x', primaryType: 'Hielo' });
+    }
+
+    expect(await find(FINAL)).toMatchObject({
+      primaryType: 'Fuego',
+      secondaryType: 'Volador',
+    });
+    expect(await find(BASE)).toMatchObject({
+      primaryType: 'Agua',
+      secondaryType: null,
+    });
+  });
+
+  it('al enriquecer una etapa enlaza también la siguiente, incluso si ya estaba guardada sin enlace', async () => {
+    await enrichMiddle(chain);
+    expect((await find(FINAL)).evolvesFromId).toBe(MIDDLE);
+
+    // Como quedaron las filas guardadas antes de este arreglo.
+    await prisma.pokemon.update({
+      where: { id: FINAL },
+      data: { evolvesFromId: null },
+    });
+    await enrichMiddle(chain);
+    expect((await find(FINAL)).evolvesFromId).toBe(MIDDLE);
+
+    // Un enlace guardado no se pisa y una pre-evolución inexistente no truena.
+    const res = await enrichMiddle([
+      { id: BASE, name: 'base', evolvesFromId: 9999 },
+      { id: FINAL, name: 'final', evolvesFromId: BASE },
+    ]);
+    expect(res.status).toBe(200);
+    expect((await find(FINAL)).evolvesFromId).toBe(MIDDLE);
+    expect((await find(BASE)).evolvesFromId).toBeNull();
+  });
 });
