@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Prisma, TrainerRole } from '../../generated/prisma/client';
 import { AchievementsService } from '../achievements/achievements.service';
+import { UNKNOWN_TYPE } from '../pokemon/pokemon.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UploadsService } from '../uploads/uploads.service';
 import { CardPricesService } from './card-prices.service';
@@ -82,6 +83,14 @@ export class CardsService {
           // No es `upsert` con `update: {}`: Prisma lo hace como SELECT + INSERT
           // y da P2002 si `PATCH /pokemon/:id` crea el mismo Pokémon a la vez.
           skipDuplicates: true,
+        });
+        // Si ya existía solo como eslabón de una cadena, esta carta trae su tipo real.
+        await tx.pokemon.updateMany({
+          where: { id: pokemon.id, primaryType: UNKNOWN_TYPE },
+          data: {
+            primaryType: pokemon.primaryType,
+            secondaryType: pokemon.secondaryType,
+          },
         });
       }
 

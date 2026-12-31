@@ -2,6 +2,9 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { EnrichPokemonDto } from './dto/enrich-pokemon.dto';
 
+/** Tipo provisional de un Pokémon del que todavía no llegó el tipo real (la app usa el mismo). */
+export const UNKNOWN_TYPE = 'desconocido';
+
 /**
  * "Nuestros Pokémon" (§10) — NUNCA la Pokédex nacional completa. Solo
  * Pokémon que tienen al menos una carta en `cards` cuentan como
@@ -44,7 +47,7 @@ export class PokemonService {
    * Completa el registro de un Pokémon con datos "ricos" de PokeAPI (altura,
    * peso, región, descripción, evoluciones) — ver design.md "Decisions" del
    * change add-v01-first-album. Nunca pisa un dato ya guardado, solo llena
-   * columnas que todavía están en null, así una carta agregada offline-ish
+   * columnas en null y el tipo "desconocido", así una carta agregada offline-ish
    * (con lo mínimo de `PokemonRefDto`) se enriquece después sin perder nada.
    *
    * La app llama a esto sin esperar mientras guarda la carta, así que el mismo
@@ -67,9 +70,8 @@ export class PokemonService {
         data: {
           id: step.id,
           name: step.name,
-          primaryType: 'desconocido', // se completa cuando esa etapa se consulte directamente
+          primaryType: UNKNOWN_TYPE, // lo completa su propio enrich o su primera carta
           spriteUrl: step.spriteUrl,
-          evolvesFromId: await this.idIfExists(step.evolvesFromId),
         },
         skipDuplicates: true, // no pisar un registro que ya existe
       });
@@ -90,6 +92,10 @@ export class PokemonService {
     });
 
     if (!created) {
+      await this.prisma.pokemon.updateMany({
+        where: { id, primaryType: UNKNOWN_TYPE },
+        data: { primaryType: dto.primaryType },
+      });
       // Columna por columna y con el null en el `where`: lo decide la BD al
       // escribir, así otra petición a la vez no pisa lo que ya se guardó.
       for (const [column, value] of Object.entries(details)) {
@@ -99,6 +105,17 @@ export class PokemonService {
           data: { [column]: value },
         });
       }
+    }
+
+    // Los enlaces van al final, con todos los eslabones ya creados: al
+    // enriquecer Pikachu, Raichu se crea antes que él y no podía apuntarle.
+    for (const step of dto.evolutionChain ?? []) {
+      const evolvesFromId = await this.idIfExists(step.evolvesFromId);
+      if (evolvesFromId === undefined) continue;
+      await this.prisma.pokemon.updateMany({
+        where: { id: step.id, evolvesFromId: null },
+        data: { evolvesFromId },
+      });
     }
 
     return this.prisma.pokemon.findUniqueOrThrow({
