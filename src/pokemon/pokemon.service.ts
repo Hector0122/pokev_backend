@@ -47,7 +47,12 @@ export class PokemonService {
    * columnas que todavía están en null, así una carta agregada offline-ish
    * (con lo mínimo de `PokemonRefDto`) se enriquece después sin perder nada.
    *
-   * También hace upsert de los demás eslabones de la cadena evolutiva con
+   * La app llama a esto sin esperar mientras guarda la carta, así que el mismo
+   * Pokémon puede crearse a la vez desde `POST /cards`: por eso se inserta con
+   * `createMany` + `skipDuplicates` (`ON CONFLICT DO NOTHING`). Un `upsert` con
+   * `update: {}` no sirve: Prisma lo hace como SELECT + INSERT y da P2002.
+   *
+   * También agrega los demás eslabones de la cadena evolutiva con
    * lo mínimo (id/nombre/sprite/evolvesFromId) aunque todavía no tengan
    * carta propia — así `evolvesFrom`/`evolvesTo` resuelven la cadena
    * completa sin necesitar que cada etapa esté "descubierta".
@@ -58,11 +63,7 @@ export class PokemonService {
     // enriquecer p. ej. Raichu sin Pikachu en la BD).
     for (const step of dto.evolutionChain ?? []) {
       if (step.id === id) continue; // se maneja abajo con datos completos
-      const existingStep = await this.prisma.pokemon.findUnique({
-        where: { id: step.id },
-      });
-      if (existingStep) continue; // no pisar un registro que ya existe
-      await this.prisma.pokemon.create({
+      await this.prisma.pokemon.createMany({
         data: {
           id: step.id,
           name: step.name,
@@ -70,40 +71,34 @@ export class PokemonService {
           spriteUrl: step.spriteUrl,
           evolvesFromId: await this.idIfExists(step.evolvesFromId),
         },
+        skipDuplicates: true, // no pisar un registro que ya existe
       });
     }
 
-    const existing = await this.prisma.pokemon.findUnique({ where: { id } });
-    const evolvesFromId = await this.idIfExists(dto.evolvesFromId);
+    const details = {
+      secondaryType: dto.secondaryType,
+      region: dto.region,
+      heightCm: dto.heightCm,
+      weightHg: dto.weightHg,
+      spriteUrl: dto.spriteUrl,
+      description: dto.description,
+      evolvesFromId: await this.idIfExists(dto.evolvesFromId),
+    };
+    const { count: created } = await this.prisma.pokemon.createMany({
+      data: { id, name: dto.name, primaryType: dto.primaryType, ...details },
+      skipDuplicates: true,
+    });
 
-    if (!existing) {
-      await this.prisma.pokemon.create({
-        data: {
-          id,
-          name: dto.name,
-          primaryType: dto.primaryType,
-          secondaryType: dto.secondaryType,
-          region: dto.region,
-          heightCm: dto.heightCm,
-          weightHg: dto.weightHg,
-          spriteUrl: dto.spriteUrl,
-          description: dto.description,
-          evolvesFromId,
-        },
-      });
-    } else {
-      await this.prisma.pokemon.update({
-        where: { id },
-        data: {
-          secondaryType: existing.secondaryType ?? dto.secondaryType,
-          region: existing.region ?? dto.region,
-          heightCm: existing.heightCm ?? dto.heightCm,
-          weightHg: existing.weightHg ?? dto.weightHg,
-          spriteUrl: existing.spriteUrl ?? dto.spriteUrl,
-          description: existing.description ?? dto.description,
-          evolvesFromId: existing.evolvesFromId ?? evolvesFromId,
-        },
-      });
+    if (!created) {
+      // Columna por columna y con el null en el `where`: lo decide la BD al
+      // escribir, así otra petición a la vez no pisa lo que ya se guardó.
+      for (const [column, value] of Object.entries(details)) {
+        if (value == null) continue;
+        await this.prisma.pokemon.updateMany({
+          where: { id, [column]: null },
+          data: { [column]: value },
+        });
+      }
     }
 
     return this.prisma.pokemon.findUniqueOrThrow({

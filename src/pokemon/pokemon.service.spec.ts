@@ -26,22 +26,28 @@ function buildMockPrisma(initialRows: MockPokemonRow[] = []) {
     findUniqueOrThrow: jest.fn(({ where: { id } }: { where: { id: number } }) =>
       Promise.resolve({ ...rows.get(id)!, evolvesFrom: null, evolvesTo: [] }),
     ),
-    create: jest.fn(({ data }: { data: MockPokemonRow }) => {
+    // Como `ON CONFLICT DO NOTHING`: si el id ya existe no lo toca.
+    createMany: jest.fn(({ data }: { data: MockPokemonRow }) => {
+      if (rows.has(data.id)) return Promise.resolve({ count: 0 });
       rows.set(data.id, { ...data });
-      return Promise.resolve(rows.get(data.id));
+      return Promise.resolve({ count: 1 });
     }),
-    update: jest.fn(
+    updateMany: jest.fn(
       ({
-        where: { id },
+        where,
         data,
       }: {
-        where: { id: number };
+        where: Partial<MockPokemonRow> & { id: number };
         data: Partial<MockPokemonRow>;
       }) => {
-        const existing = rows.get(id)!;
-        const updated = { ...existing, ...data };
-        rows.set(id, updated);
-        return Promise.resolve(updated);
+        const row = rows.get(where.id);
+        const matches =
+          row &&
+          Object.entries(where).every(
+            ([key, value]) => row[key as keyof MockPokemonRow] === value,
+          );
+        if (matches) rows.set(where.id, { ...row, ...data });
+        return Promise.resolve({ count: matches ? 1 : 0 });
       },
     ),
   };
@@ -138,5 +144,25 @@ describe('PokemonService.enrich', () => {
     expect(rows.get(26)?.spriteUrl).toBe(
       'https://example.com/26-ya-guardado.png',
     );
+  });
+
+  it('guarda sin enlace si la pre-evolución no existe, y lo completa cuando ya existe', async () => {
+    const { pokemon, rows } = buildMockPrisma();
+    const service = new PokemonService({ pokemon } as unknown as PrismaService);
+    const raichu = {
+      name: 'raichu',
+      primaryType: 'Eléctrico',
+      evolvesFromId: 25,
+    };
+
+    await service.enrich(26, raichu);
+    expect(rows.get(26)?.evolvesFromId).toBeUndefined();
+
+    rows.set(26, { ...rows.get(26)!, evolvesFromId: null }); // la BD guarda null
+    await service.enrich(26, {
+      ...raichu,
+      evolutionChain: [{ id: 25, name: 'pikachu' }],
+    });
+    expect(rows.get(26)?.evolvesFromId).toBe(25);
   });
 });
