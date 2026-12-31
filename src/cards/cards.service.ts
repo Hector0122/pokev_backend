@@ -69,9 +69,8 @@ export class CardsService {
 
     const card = await this.prisma.$transaction(async (tx) => {
       if (pokemon) {
-        await tx.pokemon.upsert({
-          where: { id: pokemon.id },
-          create: {
+        await tx.pokemon.createMany({
+          data: {
             id: pokemon.id,
             name: pokemon.name,
             primaryType: pokemon.primaryType,
@@ -80,7 +79,9 @@ export class CardsService {
           },
           // No pisamos datos existentes del Pokémon con lo que venga en una
           // carta nueva (p.ej. si V0.2 ya enriqueció el registro desde PokeAPI).
-          update: {},
+          // No es `upsert` con `update: {}`: Prisma lo hace como SELECT + INSERT
+          // y da P2002 si `PATCH /pokemon/:id` crea el mismo Pokémon a la vez.
+          skipDuplicates: true,
         });
       }
 
