@@ -78,7 +78,7 @@ export class ScanService {
     } catch (err) {
       this.logger.error('No se pudo conectar con Groq', err as Error);
       throw new BadGatewayException(
-        'No pudimos leer la carta ahora. Probá de nuevo.',
+        'No pudimos leer la carta ahora. Intenta de nuevo.',
       );
     }
 
@@ -86,7 +86,7 @@ export class ScanService {
       const body = await response.text().catch(() => '');
       this.logger.error(`Groq respondió ${response.status}: ${body}`);
       throw new BadGatewayException(
-        'No pudimos leer la carta ahora. Probá de nuevo.',
+        'No pudimos leer la carta ahora. Intenta de nuevo.',
       );
     }
 
@@ -96,7 +96,7 @@ export class ScanService {
     const content = body.choices?.[0]?.message?.content;
     if (!content) {
       throw new BadGatewayException(
-        'No pudimos leer la carta ahora. Probá de nuevo.',
+        'No pudimos leer la carta ahora. Intenta de nuevo.',
       );
     }
 
