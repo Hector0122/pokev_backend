@@ -91,7 +91,7 @@ export class UploadsService {
     } catch (error) {
       this.logger.error('Error subiendo imagen a R2', error as Error);
       throw new BadGatewayException(
-        'No pudimos subir la foto. Probá de nuevo.',
+        'No pudimos subir la foto. Intenta de nuevo.',
       );
     }
 
